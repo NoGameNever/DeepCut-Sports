@@ -9,6 +9,7 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Annotated
 
+import buzzer
 import httpx
 from fastapi import FastAPI, APIRouter, Header, HTTPException
 from dotenv import load_dotenv
@@ -729,6 +730,10 @@ async def _lobby_detail(lobby: dict, me: str):
         if pu:
             pu = dict(pu)
             pu.update({"role": m["role"], "score": m.get("score"), "finished": m.get("finished", False)})
+            buzzer_match = lobby.get("buzzer") or {}
+            buzzer_player = buzzer_match.get("players", {}).get(m["user_id"])
+            if buzzer_player is not None:
+                pu.update(score=buzzer_player["score"], finished=buzzer_match["complete"])
             member_out.append(pu)
     # pending friend invites (not yet accepted)
     pending_friends = []
@@ -1166,7 +1171,10 @@ async def get_lobby_settings(lobby_id: str, authorization: Optional[str] = Heade
     me = await get_current_user(authorization)
     lobby = await _require_member(lobby_id, me["user_id"])
     s = lobby.get("settings") or DEFAULT_SETTINGS
-    return {"settings": s, "is_host": lobby["creator_user_id"] == me["user_id"], "locked": bool(s.get("settings_locked"))}
+    return {
+        "settings": s, "is_host": lobby["creator_user_id"] == me["user_id"],
+        "locked": bool(s.get("settings_locked")), "buzzer_enabled": buzzer.enabled(),
+    }
 
 
 @api_router.put("/lobbies/{lobby_id}/settings")
@@ -1179,7 +1187,12 @@ async def update_lobby_settings(lobby_id: str, body: SettingsBody, authorization
     if current.get("settings_locked") or lobby["status"] != "waiting":
         raise HTTPException(status_code=409, detail="Settings are locked — the game has started")
     new_settings = _validate_settings(body.settings, base=current)
-    await db.lobbies.update_one({"id": lobby_id}, {"$set": {"settings": new_settings, "updated_at": _now()}})
+    result = await db.lobbies.update_one(
+        {"id": lobby_id, "status": "waiting", "settings": lobby.get("settings")},
+        {"$set": {"settings": new_settings, "updated_at": _now()}},
+    )
+    if not result.matched_count:
+        raise HTTPException(409, "Lobby changed. Refresh and try again.")
     return {"settings": new_settings}
 
 
@@ -1388,6 +1401,8 @@ async def leave_lobby(lobby_id: str, authorization: Optional[str] = Header(None)
     lobby = await db.lobbies.find_one({"id": lobby_id}, {"_id": 0})
     if not lobby:
         raise HTTPException(status_code=404, detail="Lobby not found")
+    if lobby.get("buzzer") and lobby["status"] == "active":
+        return {"status": "left"}
     await db.lobby_members.delete_one({"lobby_id": lobby_id, "user_id": me["user_id"]})
     if lobby["creator_user_id"] == me["user_id"]:
         # host leaving cancels the lobby
@@ -1434,6 +1449,8 @@ async def start_lobby(lobby_id: str, authorization: Optional[str] = Header(None)
 async def lobby_game(lobby_id: str, authorization: Optional[str] = Header(None)):
     me = await get_current_user(authorization)
     lobby = await _require_member(lobby_id, me["user_id"])
+    if lobby.get("buzzer"):
+        raise HTTPException(409, "Use the Buzzer match endpoints")
     if lobby["status"] not in ("active", "completed") or not lobby.get("questions"):
         raise HTTPException(status_code=409, detail="Game has not started")
     return {"questions": lobby["questions"], "settings": lobby.get("settings") or DEFAULT_SETTINGS}
@@ -1443,6 +1460,8 @@ async def lobby_game(lobby_id: str, authorization: Optional[str] = Header(None))
 async def report_lobby_progress(lobby_id: str, body: LobbyProgressBody, authorization: Optional[str] = Header(None)):
     me = await get_current_user(authorization)
     lobby = await _require_member(lobby_id, me["user_id"])
+    if lobby.get("buzzer"):
+        raise HTTPException(409, "Use the Buzzer match endpoints")
     if lobby["status"] != "active":
         return {"ok": True}
     await db.lobby_members.update_one(
@@ -1482,6 +1501,8 @@ async def lobby_live_scores(lobby_id: str, authorization: Optional[str] = Header
 async def submit_lobby_score(lobby_id: str, body: LobbyScoreBody, authorization: Optional[str] = Header(None)):
     me = await get_current_user(authorization)
     lobby = await _require_member(lobby_id, me["user_id"])
+    if lobby.get("buzzer"):
+        raise HTTPException(409, "Use the Buzzer match endpoints")
     member = await db.lobby_members.find_one({"lobby_id": lobby_id, "user_id": me["user_id"]}, {"_id": 0})
     if member.get("finished"):
         detail = await _lobby_detail(lobby, me["user_id"])  # idempotent

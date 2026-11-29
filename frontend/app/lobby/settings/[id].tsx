@@ -32,6 +32,7 @@ export default function LobbySettings() {
   const toast = useToast();
 
   const [settings, setSettings] = useState<any>(null);
+  const [buzzerEnabled, setBuzzerEnabled] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,6 +42,7 @@ export default function LobbySettings() {
       try {
         const res = await api.getLobbySettings(id);
         setSettings(res.settings);
+        setBuzzerEnabled(res.buzzer_enabled === true);
         setReadOnly(!res.is_host || res.locked);
       } catch {
         toast.show("Couldn't load settings", "error");
@@ -203,9 +205,11 @@ export default function LobbySettings() {
         )}
 
         <Text style={styles.group}>GAME MODE</Text>
-        <Chips opts={GAME_TYPES} value={settings.game_type} onPick={(key) => set("game_type", key)} testPrefix="gametype" />
+        <Chips opts={GAME_TYPES.filter(({ key }) => key !== "buzzer" || buzzerEnabled)} value={settings.game_type} onPick={(key) => set("game_type", key)} testPrefix="gametype" />
         <Text style={styles.modeHint}>
-          Lightning locks the timer to 10 seconds and enables speed scoring. Streak locks combo scoring on. Deep Cut locks DeepCut difficulty.
+          {settings.game_type === "buzzer"
+            ? "Four players. Read for five seconds, then race to buzz. Wrong answers delay your buzzer on future questions."
+            : "Lightning uses a 10-second timer. Streak enables combo scoring. Deep Cut locks DeepCut difficulty."}
         </Text>
         <Text style={styles.sub}>Difficulty</Text>
         <Chips opts={DIFFICULTIES} value={settings.difficulty} onPick={(key) => set("difficulty", key)} testPrefix="difficulty" />
@@ -232,18 +236,25 @@ export default function LobbySettings() {
         <Text style={styles.sub}>Era</Text>
         <Chips opts={ERAS} value={settings.era_filter} onPick={(key) => set("era_filter", key)} testPrefix="era" />
 
-        <Text style={styles.group}>TIMER</Text>
-        <Chips opts={TIMERS} value={String(settings.timer_seconds)} onPick={(key) => set("timer_seconds", parseInt(key, 10))} testPrefix="timer" />
-        <Stepper label="Custom timer (sec)" k="timer_seconds" min={0} max={120} delta={5} />
+        {settings.game_type !== "buzzer" && (
+          <>
+            <Text style={styles.group}>TIMER</Text>
+            <Chips opts={TIMERS} value={String(settings.timer_seconds)} onPick={(key) => set("timer_seconds", parseInt(key, 10))} testPrefix="timer" />
+            <Stepper label="Custom timer (sec)" k="timer_seconds" min={0} max={120} delta={5} />
 
-        <Text style={styles.group}>SCORING</Text>
-        <Toggle label="Speed bonus" k="speed_bonus_enabled" />
-        <Toggle label="Streak bonus" k="streak_bonus_enabled" />
-        <Toggle label="Wrong-answer penalty" k="wrong_answer_penalty_enabled" />
-        <Toggle label="Final question multiplier" k="final_question_multiplier_enabled" />
+            <Text style={styles.group}>SCORING</Text>
+            <Toggle label="Speed bonus" k="speed_bonus_enabled" />
+            <Toggle label="Streak bonus" k="streak_bonus_enabled" />
+            <Toggle label="Wrong-answer penalty" k="wrong_answer_penalty_enabled" />
+            <Toggle label="Final question multiplier" k="final_question_multiplier_enabled" />
+
+          </>
+        )}
 
         <Text style={styles.group}>LOBBY RULES</Text>
-        <Stepper label="Max players" k="max_players" min={2} max={4} />
+        {settings.game_type === "buzzer"
+          ? <Text style={styles.modeHint}>Exactly four players. Each correct answer is worth one point.</Text>
+          : <Stepper label="Max players" k="max_players" min={2} max={4} />}
         <Text style={styles.modeHint}>
           DeepCut lobbies are currently private and invite-based. Public visibility and friends-only discovery controls will return when public lobbies ship.
         </Text>

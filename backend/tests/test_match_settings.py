@@ -118,3 +118,15 @@ def test_inactive_answer_formats_normalize_to_multiple_choice():
         "answer_format": "true_false",
     })
     assert settings["answer_format"] == "multiple_choice"
+
+
+def test_buzzer_requires_explicit_enablement(monkeypatch):
+    monkeypatch.delenv("BUZZER_MODE_ENABLED", raising=False)
+    with pytest.raises(HTTPException) as exc:
+        match_settings.validate_lobby_settings({"game_type": "buzzer"})
+    assert exc.value.status_code == 404
+
+    monkeypatch.setenv("BUZZER_MODE_ENABLED", "true")
+    settings = match_settings.validate_lobby_settings({"game_type": "buzzer", "max_players": 2})
+    assert settings["game_type"] == "buzzer"
+    assert settings["max_players"] == 4

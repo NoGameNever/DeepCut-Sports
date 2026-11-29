@@ -33,6 +33,37 @@ export type QuizAnswerResponse = {
   user?: any;
 };
 
+export type BuzzerState = {
+  version: number;
+  phase: "read" | "buzz" | "answer" | "reveal" | "complete";
+  round_index: number;
+  turn: number;
+  total: number;
+  server_now: number;
+  read_until: number;
+  buzz_until: number;
+  unlock_at: number;
+  me: string;
+  locked_out: boolean;
+  owner: string | null;
+  answer_until: number | null;
+  reveal_until: number | null;
+  players: { user_id: string; name: string; score: number; strikes: number }[];
+  question: { question: string; options: string[] };
+  correct_index: number | null;
+  explanation: string | null;
+};
+
+type BuzzerTurn = { round_index: number; turn: number };
+
+export async function openBuzzerSocket(lobbyId: string) {
+  const token = await tokenStore.get();
+  if (!token || !BASE) throw new Error("Sign in to join the match");
+  const socket = new WebSocket(`${BASE.replace(/^http/, "ws")}/api/lobbies/${encodeURIComponent(lobbyId)}/buzzer/live`);
+  socket.onopen = () => socket.send(token);
+  return socket;
+}
+
 export type AuthResponse = {
   session_token: string;
   user: any;
@@ -175,6 +206,11 @@ function queryString(params: Record<string, string | number | undefined | null>)
 }
 
 export const api = {
+  buzzerState: (id: string) => request<BuzzerState>(`/lobbies/${id}/buzzer`),
+  buzz: (id: string, body: BuzzerTurn) =>
+    request<BuzzerState>(`/lobbies/${id}/buzzer/buzz`, { method: "POST", body }),
+  buzzerAnswer: (id: string, body: BuzzerTurn & { option: number }) =>
+    request<BuzzerState>(`/lobbies/${id}/buzzer/answer`, { method: "POST", body }),
   // First-party DeepCut credentials. The returned bearer token uses the same
   // user_sessions collection as the rest of the existing API.
   register: (payload: { email: string; password: string; username?: string }) =>
