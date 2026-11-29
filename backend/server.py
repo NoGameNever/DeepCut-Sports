@@ -49,6 +49,7 @@ if not _EMERGENT_LLM_AVAILABLE:
     UserMessage = None
     EMERGENT_LLM_KEY = None
 
+import buzzer
 import auth_native
 import beta_release
 import credential_migration
@@ -414,10 +415,14 @@ async def start_lobby(lobby_id: str, authorization: Optional[str] = Header(None)
         raise HTTPException(status_code=403, detail="Only the host can start the game")
     if lobby["status"] != "waiting":
         raise HTTPException(status_code=409, detail="Game already started")
-    if await _member_count(lobby_id) < 2:
-        raise HTTPException(status_code=400, detail="Need at least 2 players to start")
-
     settings = _validate_settings({}, base=(lobby.get("settings") or DEFAULT_SETTINGS))
+    is_buzzer = settings["game_type"] == "buzzer"
+    member_count = await _member_count(lobby_id)
+    if is_buzzer and member_count != buzzer.PLAYER_COUNT:
+        raise HTTPException(400, "Buzzer requires exactly four players")
+    if member_count < 2:
+        raise HTTPException(400, "Need at least 2 players to start")
+
     difficulty = "deepcut" if settings["game_type"] == "deepcut" else settings["difficulty"]
     query = match_settings.MatchQuestionQuery(
         sports=settings.get("selected_categories") or ["general"],
@@ -429,7 +434,8 @@ async def start_lobby(lobby_id: str, authorization: Optional[str] = Header(None)
     )
 
     try:
-        questions = await match_settings.fetch_match_questions(db, query, user_id=me["user_id"])
+        kwargs = {"include_explanation": True} if is_buzzer else {}
+        questions = await match_settings.fetch_match_questions(db, query, user_id=me["user_id"], **kwargs)
     except HTTPException:
         raise
     except Exception as exc:
@@ -437,10 +443,21 @@ async def start_lobby(lobby_id: str, authorization: Optional[str] = Header(None)
         raise HTTPException(status_code=502, detail="Couldn't load questions, try again")
 
     settings["settings_locked"] = True
-    await db.lobbies.update_one(
-        {"id": lobby_id},
-        {"$set": {"status": "active", "questions": questions, "settings": settings, "started_at": _now()}},
-    )
+    started = _now()
+    changes = {"status": "active", "questions": questions, "settings": settings, "started_at": started}
+    match_filter = {"id": lobby_id, "status": "waiting", "settings": lobby.get("settings")}
+    if is_buzzer:
+        members = await db.lobby_members.find({"lobby_id": lobby_id}, {"_id": 0}).to_list(5)
+        users = await _legacy._public_users_map([member["user_id"] for member in members])
+        if len(members) != buzzer.PLAYER_COUNT or len(users) != buzzer.PLAYER_COUNT:
+            raise HTTPException(409, "Four players must still be in the lobby")
+        # Allow the waiting room's polling clients time to open the game.
+        started = _now()
+        changes["started_at"] = started
+        changes["buzzer"] = buzzer.new_match(users.values(), started.timestamp() + 3)
+    result = await db.lobbies.update_one(match_filter, {"$set": changes})
+    if not result.modified_count:
+        raise HTTPException(409, "Lobby changed while starting. Refresh and try again.")
     await db.lobby_invites.update_many(
         {"lobby_id": lobby_id, "status": "pending"}, {"$set": {"status": "expired"}}
     )
@@ -448,6 +465,7 @@ async def start_lobby(lobby_id: str, authorization: Optional[str] = Header(None)
 
 
 _admin_router = APIRouter(prefix="/api")
+buzzer.register_routes(_admin_router, db=db, get_current_user=get_current_user, require_member=_require_member)
 auth_native.register_routes(
     _admin_router,
     db=db,

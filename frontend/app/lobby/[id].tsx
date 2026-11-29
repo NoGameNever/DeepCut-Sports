@@ -51,7 +51,7 @@ export default function LobbyRoom() {
       const mine = l.members?.find((m: any) => m.user_id === user?.user_id);
       if (l.status === "active" && mine && !mine.finished && !navigatedRef.current) {
         navigatedRef.current = true;
-        router.replace(`/quiz?lobbyId=${id}`);
+        router.replace(l.settings?.game_type === "buzzer" ? `/buzzer?lobbyId=${id}` : `/quiz?lobbyId=${id}`);
       }
     } catch (e: any) {
       setError(e.detail || "Couldn't load this lobby");
@@ -116,7 +116,7 @@ export default function LobbyRoom() {
     try {
       await api.startLobby(id);
       navigatedRef.current = true;
-      router.replace(`/quiz?lobbyId=${id}`);
+      router.replace(lobby.settings?.game_type === "buzzer" ? `/buzzer?lobbyId=${id}` : `/quiz?lobbyId=${id}`);
     } catch (e: any) {
       toast.show(e.detail || "Couldn't start game", "error");
       setStarting(false);
@@ -152,6 +152,8 @@ export default function LobbyRoom() {
     );
   }
 
+  const isBuzzer = lobby.settings?.game_type === "buzzer";
+  const needsPlayers = isBuzzer ? lobby.member_count !== 4 : lobby.member_count < 2;
   const showStandings = lobby.status === "completed" || (lobby.status === "active" && myMember?.finished);
   const standings = [...(lobby.members || [])].sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
   const slots = Array.from({ length: lobby.max_players });
@@ -186,8 +188,8 @@ export default function LobbyRoom() {
               </View>
             )}
             {standings.map((m, i) => (
-              <View key={m.user_id} style={[styles.standRow, i === 0 && styles.standWinner]} testID={`standing-${i}`}>
-                <Text style={[styles.standRank, i === 0 && { color: colors.brandPrimary }]}>{i + 1}</Text>
+              <View key={m.user_id} style={[styles.standRow, (isBuzzer ? m.score === standings[0]?.score : i === 0) && styles.standWinner]} testID={`standing-${i}`}>
+                <Text style={[styles.standRank, i === 0 && { color: colors.brandPrimary }]}>{isBuzzer ? standings.findIndex((player) => player.score === m.score) + 1 : i + 1}</Text>
                 <UserAvatar uri={m.picture} name={m.name} size={40} />
                 <Text style={styles.rowName} numberOfLines={1}>{m.name}{m.user_id === user?.user_id ? " (You)" : ""}</Text>
                 <Text style={styles.standScore}>{m.finished ? m.score : "…"}</Text>
@@ -339,17 +341,17 @@ export default function LobbyRoom() {
         <View style={[styles.footer, { paddingBottom: insets.bottom + spacing.md }]}>
           <Pressable
             testID="start-game-button"
-            disabled={lobby.member_count < 2 || starting}
-            style={[styles.createBtn, lobby.member_count < 2 && styles.createBtnDisabled]}
+            disabled={needsPlayers || starting}
+            style={[styles.createBtn, needsPlayers && styles.createBtnDisabled]}
             onPress={start}
           >
             {starting ? (
               <ActivityIndicator color={colors.ink} />
             ) : (
               <>
-                <Ionicons name="flash" size={20} color={lobby.member_count < 2 ? colors.onSurfaceTertiary : colors.ink} />
-                <Text style={[styles.createText, lobby.member_count < 2 && { color: colors.onSurfaceTertiary }]}>
-                  {lobby.member_count < 2 ? "Need 2+ players" : "Start Game"}
+                <Ionicons name="flash" size={20} color={needsPlayers ? colors.onSurfaceTertiary : colors.ink} />
+                <Text style={[styles.createText, needsPlayers && { color: colors.onSurfaceTertiary }]}>
+                  {needsPlayers ? (isBuzzer ? "Need exactly 4 players" : "Need 2+ players") : "Start Game"}
                 </Text>
               </>
             )}

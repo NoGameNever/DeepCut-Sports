@@ -5,6 +5,7 @@ export const GAME_TYPES: Opt[] = [
   { key: "lightning", label: "Lightning", hint: "10s rounds + speed scoring" },
   { key: "streak", label: "Streak", hint: "Combo scoring locked on" },
   { key: "deepcut", label: "Deep Cut", hint: "DeepCut difficulty locked" },
+  { key: "buzzer", label: "Buzzer", hint: "Four players race to answer" },
   { key: "survival", label: "Survival", soon: true },
   { key: "wager", label: "Wager", soon: true },
   { key: "team", label: "Team 2v2", soon: true },

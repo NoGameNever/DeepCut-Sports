@@ -12,6 +12,7 @@ from typing import Any, Optional
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
+import buzzer
 import golf_scope
 import question_bank
 
@@ -42,7 +43,7 @@ ERA_VALUE_FILTERS: dict[str, list[str]] = {
     "1990s": ["1990s"],
 }
 
-LOBBY_GAME_TYPES = {"classic", "lightning", "streak", "deepcut"}
+LOBBY_GAME_TYPES = {"classic", "lightning", "streak", "deepcut", "buzzer"}
 LOBBY_DIFFICULTIES = {"casual", "normal", "hard", "expert", "deepcut", "mixed"}
 LOBBY_ERAS = {"all", "current", "2020s", "2010s", "2000s", "1990s", "pre1990"}
 LOBBY_SUBCATEGORIES = {
@@ -167,6 +168,8 @@ def validate_lobby_settings(raw: Optional[dict], base: Optional[dict] = None) ->
     game_type = str(settings.get("game_type") or "").strip().lower()
     if game_type not in LOBBY_GAME_TYPES:
         raise HTTPException(status_code=400, detail="Invalid game type")
+    if game_type == "buzzer" and not buzzer.enabled():
+        raise HTTPException(status_code=404, detail="Buzzer Mode is unavailable")
     settings["game_type"] = game_type
 
     try:
@@ -252,6 +255,11 @@ def validate_lobby_settings(raw: Optional[dict], base: Optional[dict] = None) ->
     elif game_type == "deepcut":
         settings["difficulty"] = "deepcut"
 
+    if game_type == "buzzer":
+        settings.update(max_players=4, timer_seconds=15, answer_format="multiple_choice",
+                        speed_bonus_enabled=False, streak_bonus_enabled=False,
+                        wrong_answer_penalty_enabled=False, final_question_multiplier_enabled=False)
+
     settings["settings_locked"] = bool(base.get("settings_locked")) if base else False
     return settings
 
@@ -316,7 +324,7 @@ def build_match_filter(
     return match
 
 
-async def fetch_match_questions(db, query: MatchQuestionQuery, *, user_id: str) -> list[dict[str, Any]]:
+async def fetch_match_questions(db, query: MatchQuestionQuery, *, user_id: str, include_explanation: bool = False) -> list[dict[str, Any]]:
     """Return exactly the requested number of approved questions or fail clearly."""
     count = max(3, min(int(query.count), 50))
     recent = await question_bank.recent_question_ids(db, user_id)
@@ -357,4 +365,8 @@ async def fetch_match_questions(db, query: MatchQuestionQuery, *, user_id: str) 
         )
 
     await question_bank.record_serves(db, user_id, selected)
-    return [question_bank.question_to_game_payload(item) for item in selected]
+    return [
+        {**question_bank.question_to_game_payload(item), "explanation": item.get("explanation")}
+        if include_explanation else question_bank.question_to_game_payload(item)
+        for item in selected
+    ]
